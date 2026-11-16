@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the Every Effort demo dataset daily
+
+[Timer]
+OnCalendar=*-*-* 22:30
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

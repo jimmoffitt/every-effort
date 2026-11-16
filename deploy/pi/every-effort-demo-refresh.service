@@ -1,0 +1,16 @@
+[Unit]
+Description=Every Effort: sync Strava and refresh the public demo dataset
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=jim
+WorkingDirectory=/home/jim/projects/every-effort
+Environment=PYTHONUNBUFFERED=1
+Environment=MPLBACKEND=Agg
+ExecStart=/home/jim/projects/every-effort/deploy/pi/refresh_demo.sh
+Nice=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=every-effort-demo-refresh

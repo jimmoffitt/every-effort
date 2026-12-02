@@ -3032,9 +3032,9 @@ def _write_settings(new_settings, new_theme, old_theme):
             # — say so plainly instead of promising an apply that can't
             # happen.
             st.info(
-                "Dark mode isn't available on this hosted demo — it always "
-                "loads in light mode so every visitor sees a consistent "
-                "page. Run the app locally to use dark mode."
+                "The theme can't be changed from inside this hosted demo — "
+                "it follows your device's light/dark setting. Run the app "
+                "locally to choose it here."
             )
         else:
             _apply_theme_js(new_theme)
@@ -3625,10 +3625,17 @@ if pg.url_path not in _synced_paths:
     # value guaranteed to already match Streamlit's own true render, so this
     # passive check is a no-op in the common case instead of attempting (and
     # failing) a correction on every fresh demo visit.
-    _saved_theme = 'light' if config.DEMO_MODE else settings.get('theme', 'light')
-    _current_theme = st.context.theme.type or 'light'
-    if _saved_theme != _current_theme:
-        _apply_theme_js(_saved_theme)
+    #
+    # Update: the demo does NOT actually always render light — with no
+    # theme pinned in .streamlit/config.toml, Streamlit follows each
+    # visitor's device light/dark setting. So in DEMO_MODE skip this sync
+    # entirely and let that native choice stand (the correction reload is
+    # blocked on Community Cloud anyway — see _apply_theme_js).
+    if not config.DEMO_MODE:
+        _saved_theme = settings.get('theme', 'light')
+        _current_theme = st.context.theme.type or 'light'
+        if _saved_theme != _current_theme:
+            _apply_theme_js(_saved_theme)
 
 with st.sidebar:
     _sidebar_dark = st.context.theme.type == 'dark'
@@ -3718,16 +3725,28 @@ with st.sidebar:
     # of what the shared demo settings.json actually holds — see the matching
     # comment on the passive per-page sync check above for why (one visitor's
     # earlier toggle shouldn't silently become everyone else's default).
-    _saved_theme_now = 'light' if config.DEMO_MODE else settings.get('theme', 'light')
-    _dark_on = st.toggle(
-        "🌙 Dark mode", value=(_saved_theme_now == 'dark'), key='sidebar_dark_toggle',
-    )
-    _sidebar_new_theme = 'dark' if _dark_on else 'light'
-    if _sidebar_new_theme != _saved_theme_now:
-        import copy as _copy
-        _sidebar_new_settings = _copy.deepcopy(settings)
-        _sidebar_new_settings['theme'] = _sidebar_new_theme
-        _write_settings(_sidebar_new_settings, _sidebar_new_theme, _saved_theme_now)
+    #
+    # On the hosted demo the toggle is replaced by a note: the page's theme
+    # there follows the visitor's device light/dark setting (nothing is
+    # pinned in .streamlit/config.toml), and the toggle can't change it —
+    # its reload is blocked by Community Cloud's iframe sandbox, and writing
+    # the shared demo settings.json would leak one visitor's choice to the
+    # next. The old toggle defaulted to "light" regardless, so dark-device
+    # visitors saw a dark page with the toggle off and a message claiming
+    # the demo "always loads in light mode".
+    if config.DEMO_MODE:
+        st.caption("🌙 Light/dark theme follows your device setting on this demo.")
+    else:
+        _saved_theme_now = settings.get('theme', 'light')
+        _dark_on = st.toggle(
+            "🌙 Dark mode", value=(_saved_theme_now == 'dark'), key='sidebar_dark_toggle',
+        )
+        _sidebar_new_theme = 'dark' if _dark_on else 'light'
+        if _sidebar_new_theme != _saved_theme_now:
+            import copy as _copy
+            _sidebar_new_settings = _copy.deepcopy(settings)
+            _sidebar_new_settings['theme'] = _sidebar_new_theme
+            _write_settings(_sidebar_new_settings, _sidebar_new_theme, _saved_theme_now)
 
     render_data_sync(df)
     st.divider()

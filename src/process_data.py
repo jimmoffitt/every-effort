@@ -935,6 +935,39 @@ def aggregate_equity_by_year(df, settings):
     return pd.DataFrame(rows)
 
 
+def equity_per_activity(df, settings):
+    """Each counted activity's own equity miles, as ``df`` (reconciled) plus
+    an ``equity`` column, restricted to rows that contribute (> 0).
+
+    Same per-sport math and de-dup policy as :func:`aggregate_equity_by_year`
+    — real activities convert at their sport's rate, counted manual
+    declarations take their distance as-is, everything else is 0 — so the
+    rows sum to that function's totals. Used for Combined's per-activity
+    records/averages (biggest single effort, avg equity per activity)."""
+    from src.config import (BIKE_TYPES, RUN_TYPES, SKI_TYPES, SWIM_TYPES,
+                            HIKE_TYPES, PADDLE_TYPES)
+    if df is None or df.empty:
+        return df.assign(equity=pd.Series(dtype=float)) if df is not None else pd.DataFrame()
+    rates = _equity_rates(settings)
+    df = reconcile_equity_declarations(df, settings)
+    real = ~df['is_eq_declaration']
+    t = df['final_type']
+    eq = pd.Series(0.0, index=df.index)
+    for types, col, rate in [
+        (BIKE_TYPES,   'distance_miles', rates['bike']),
+        (RUN_TYPES,    'distance_miles', rates['run']),
+        (SKI_TYPES,    'elevation_feet', rates['ski']),
+        (SWIM_TYPES,   'distance',       rates['swim']),
+        (HIKE_TYPES,   'distance_miles', rates['hike']),
+        (PADDLE_TYPES, 'distance_miles', rates['paddle']),
+    ]:
+        m = t.isin(types) & real
+        eq[m] = df.loc[m, col] / rate
+    eq[df['eq_counts']] = df.loc[df['eq_counts'], 'distance_miles']
+    out = df.assign(equity=eq.fillna(0.0))
+    return out[out['equity'] > 0]
+
+
 def equity_by_sport_recent(df, settings, days=14):
     """
     Equity miles earned per sport tab over the trailing ``days`` days

@@ -320,41 +320,57 @@ def _stats_box(items):
     st.markdown(html, unsafe_allow_html=True)
 
 
-def _all_time_line(*, distance, hours, activities, seasons, best_year,
-                   largest_month, highest, equity, avg, avg_time, avg_speed,
-                   since_year, avg_speed_label="Avg Speed", extra=None):
-    """Render the uniform all-time stats line shared by the sport tabs.
+def _days_per_season(df, season_key=None):
+    """Distinct active days per season (calendar year by default, or any
+    per-row key Series such as Snow's ski-season start year)."""
+    if df.empty:
+        return pd.Series(dtype=int)
+    key = df['year'] if season_key is None else season_key
+    return df['start_date_local'].dt.date.groupby(key).nunique()
 
-    Every sport shows the same slots in the same order; values are pre-formatted
-    display strings so each tab can express them in its own native units (bike
-    miles, snow vertical feet, swim meters, …). The "biggest" stats run from
-    coarse to fine: best year → largest month → highest single activity. The
-    trailing averages (distance, time, speed) are all per-activity.
 
-    ``since_year`` is the earliest year of data for this sport (the archive
-    doesn't go back further, even though the sport itself predates Strava) —
-    it captions the Distance tile so "all-time" reads as the tracked range,
-    not a lifetime claim. ``avg_speed_label`` lets a tab relabel that slot
-    when its "speed" isn't a literal travel speed (e.g. Snow's
-    vertical-feet-per-hour rate). ``extra`` is an optional list of (label,
-    value) tuples appended after the standard slots, for sport-specific
-    stats that don't fit the shared shape (e.g. Snow's actual mph
-    average/top speed).
+def _all_time_line(*, distance, equity, hours, activities, seasons, days_per_season,
+                   best_year, largest_month, highest, avg, avg_time, avg_speed,
+                   since_year, distance_label="Distance", season_noun="Year",
+                   avg_speed_label="Avg Speed", extra=None):
+    """Render the uniform all-time stats line shared by every sport tab.
+
+    Every sport shows the same slots in the same order — totals, then
+    per-season consistency (avg/max/min active days), then records (coarse
+    to fine: best year → largest month → highest single activity), then
+    per-activity averages. Values are pre-formatted display strings so each
+    tab can express them in its own native units (bike miles, snow vertical
+    feet, swim meters, …).
+
+    ``since_year`` captions the total tile so "all-time" reads as the tracked
+    range, not a lifetime claim. ``distance_label`` renames that tile (Snow's
+    "Total Vert"), ``season_noun`` the per-season slots ("Year" vs Snow's
+    "Season"), and ``avg_speed_label`` the speed slot when it isn't a literal
+    travel speed (Snow's vertical-feet-per-hour). ``days_per_season`` is a
+    Series of active days per season (see _days_per_season). ``extra`` is an
+    optional list of (label, value) tuples appended after the standard slots
+    for sport-specific stats (Snow's mph speeds, Swim's monthly average).
+    Any slot passed as None is omitted (Combined passes equity=None since its
+    total already *is* equity miles).
     """
-    _stats_box([
-        (f"Distance (Since {since_year})", distance),
+    _d = days_per_season
+    _stats_box([item for item in [
+        (f"{distance_label} (Since {since_year})", distance),
+        ("Equity Miles",      equity),
         ("Hours",             hours),
         ("Activities",        activities),
         ("Seasons",           seasons),
+        (f"Avg Days / {season_noun}", f"{_d.mean():,.1f}" if len(_d) else "—"),
+        (f"Max Days / {season_noun}", f"{_d.max():,.0f}" if len(_d) else "—"),
+        (f"Min Days / {season_noun}", f"{_d.min():,.0f}" if len(_d) else "—"),
         ("Best Year",         best_year),
         ("Largest Month",     largest_month),
         ("Highest Distance",  highest),
-        ("Equity Miles",      equity),
         ("Avg Distance",      avg),
         ("Avg Time",          avg_time),
         (avg_speed_label,     avg_speed),
         *(extra or []),
-    ])
+    ] if item[1] is not None])
 
 
 def _chart_header_with_goal(title, current=None, goal=None, unit_label="", color=STRAVA_ORANGE):
@@ -821,6 +837,7 @@ def render_bike_tab(bike_df, gear_map, settings):
                     hours=f"{_hrs:,.0f} h",
                     activities=f"{_cnt:,}",
                     seasons=str(filtered_df['year'].nunique()),
+                    days_per_season=_days_per_season(filtered_df),
                     best_year=f"{int(_best['year'])} · {_conv(_best['miles']):,.0f} {_du}",
                     largest_month=f"{_conv(_lm['value']):,.0f} {_du} · {_lm['label']}",
                     highest=f"{_conv(_long['distance_miles']):,.1f} {_du} · {_fmt_date(_long['start_date_local'])}",
@@ -1043,13 +1060,16 @@ def render_ski_tab(ski_df, settings):
                     _top_mph = 0
                 _all_time_line(
                     distance=f"{_all_vert:,.0f} ft",
+                    distance_label="Total Vert",
+                    equity=f"{_all_eq:,.0f}",
                     hours=f"{_all_hrs:,.0f} h",
                     activities=f"{_all_sessions:,}",
                     seasons=str(len(seasonal_df)),
+                    days_per_season=seasonal_df['days'],
+                    season_noun="Season",
                     best_year=f"{_best_season['season_label']} · {_best_season['vert_ft']:,.0f} ft",
                     largest_month=f"{_lm['value']:,.0f} ft · {_lm['label']}",
                     highest=f"{_big['elevation_feet']:,.0f} ft · {_fmt_date(_big['start_date_local'])}",
-                    equity=f"{_all_eq:,.0f}",
                     avg=f"{_avg_vert:,.0f} ft",
                     avg_time=_fmt_time(_all_secs / _all_sessions) if _all_sessions else "—",
                     avg_speed=f"{_all_vert / _all_hrs:,.0f} ft/h" if _all_hrs else "—",
@@ -1276,6 +1296,7 @@ def render_swim_tab(swim_df, settings, df=None):
                     hours=f"{_all_hrs:,.0f} h",
                     activities=f"{_all_sw:,}",
                     seasons=str(swim_df['year'].nunique()),
+                    days_per_season=_days_per_season(swim_df),
                     best_year=f"{int(_best['year'])} · {_best['meters'] * _mult:,.0f} {_dlabel}",
                     largest_month=f"{_lm['value'] * _mult:,.0f} {_dlabel} · {_lm['label']}",
                     highest=f"{_long['distance'] * _mult:,.0f} {_dlabel} · {_fmt_date(_long['start_date_local'])}",
@@ -1492,6 +1513,7 @@ def render_activity_tab(df, gear_map, settings, *, sport_key, label, color, colo
                     hours=f"{_hrs:,.0f} h",
                     activities=f"{_cnt:,}",
                     seasons=str(filtered_df['year'].nunique()),
+                    days_per_season=_days_per_season(filtered_df),
                     best_year=f"{int(_best['year'])} · {_best['miles']:,.0f} mi",
                     largest_month=f"{_lm['value']:,.0f} mi · {_lm['label']}",
                     highest=f"{_long['distance_miles']:,.1f} mi · {_fmt_date(_long['start_date_local'])}",
@@ -1657,21 +1679,54 @@ def render_equity_tab(df, settings):
     eq_weeks_ranked  = process_data.rank_equity_weeks(df, settings)
     eq_months_ranked = process_data.rank_equity_months(df, settings)
 
-    # --- All-time stats line (top): total + each sport's contribution ---
+    # --- All-time stats line (top): the same uniform slots every sport tab
+    # shows (see _all_time_line), in equity miles, then each sport's share. ---
     if not yearly.empty:
         all_total = yearly['total'].sum()
-        all_items = [(f"Equity Miles (Since {_since_year(df)})", f"{all_total:,.0f}")]
+        _act = process_data.equity_per_activity(df, settings)
+        _best = yearly.loc[yearly['total'].idxmax()]
+        _cnt  = len(_act)
+        _secs = _act['moving_time'].sum() if _cnt else 0
+        _hrs  = _secs / 3600
+        if not eq_months_ranked.empty:
+            _lm = eq_months_ranked.iloc[0]
+            _lm_str = f"{_lm['value']:,.0f} mi · {_lm['label']}"
+        else:
+            _lm_str = "—"
+        if _cnt:
+            _big = _act.loc[_act['equity'].idxmax()]
+            _big_str = (f"{_big['equity']:,.1f} mi · {_big['final_type']} · "
+                        f"{_fmt_date(_big['start_date_local'])}")
+        else:
+            _big_str = "—"
+        _all_time_line(
+            distance=f"{all_total:,.0f} mi",
+            distance_label="Equity Miles",
+            equity=None,
+            hours=f"{_hrs:,.0f} h",
+            activities=f"{_cnt:,}",
+            seasons=str(df['year'].nunique()),
+            days_per_season=_days_per_season(_act),
+            best_year=f"{int(_best['year'])} · {_best['total']:,.0f} mi",
+            largest_month=_lm_str,
+            highest=_big_str,
+            avg=f"{all_total / _cnt:,.1f} mi" if _cnt else "—",
+            avg_time=_fmt_time(_secs / _cnt) if _cnt else "—",
+            avg_speed=f"{all_total / _hrs:,.1f} mi/h" if _hrs else "—",
+            avg_speed_label="Equity / Hour",
+            since_year=_since_year(df),
+        )
+
+        share_items = []
         for col, label in [('bike','Bike'), ('run','Run'), ('ski','Ski'), ('swim','Swim'),
                            ('hike','Hike'), ('paddle','Paddle'), ('custom','Custom')]:
             if col in yearly.columns:
                 all_val = yearly[col].sum()
                 if all_val > 0.5:
                     all_pct = f" ({all_val / all_total * 100:.0f}%)" if all_total else ""
-                    all_items.append((label, f"{all_val:,.0f} mi{all_pct}"))
-        if not eq_months_ranked.empty:
-            _lm = eq_months_ranked.iloc[0]
-            all_items.append(("Largest Month", f"{_lm['value']:,.0f} mi · {_lm['label']}"))
-        _stats_box(all_items)
+                    share_items.append((label, f"{all_val:,.0f} mi{all_pct}"))
+        if share_items:
+            _stats_box(share_items)
 
     # --- 1. Thin, wide multi-year overview chart ---
     st.plotly_chart(

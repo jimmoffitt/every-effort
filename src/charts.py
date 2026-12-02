@@ -86,16 +86,85 @@ def _base_layout(**kwargs) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Record-period subtitle — shared by every annual/season overview chart
+# ---------------------------------------------------------------------------
+def _record_note(periods, values, current_period, unit, *, labels=None,
+                 progress_word="YTD", pace_days_left=None, record_detail=None):
+    """One-line subtitle naming the record period and how the in-progress
+    period compares to it, e.g. "Record: 2020 · 4,512 miles — 2026 YTD 312
+    miles below".
+
+    ``periods`` are the sortable keys (years, season start years),
+    ``labels`` their display strings (defaults to the keys themselves).
+    When the current period *is* the record, the note names the margin over
+    the mark it passed instead. ``pace_days_left`` (days remaining in the
+    current period) adds a per-day pace needed to tie the record — useful for
+    daily-volume sports like Bike/Run/Hike. ``record_detail`` is an optional
+    callable(record_index) -> str appended in parentheses after the record
+    value (e.g. Combined's leading-sport share).
+    Returns '' when there's nothing to say (no data / all zeros)."""
+    periods = list(periods)
+    values = [float(v) for v in values]
+    labels = [str(l) for l in (labels if labels is not None else periods)]
+    if not values or max(values) <= 0:
+        return ""
+    rec_i = max(range(len(values)), key=lambda i: values[i])
+    rec_val = values[rec_i]
+    note = f"Record: {labels[rec_i]} · {rec_val:,.0f} {unit}"
+    if record_detail:
+        detail = record_detail(rec_i)
+        if detail:
+            note += f" ({detail})"
+
+    if periods[rec_i] == current_period:
+        # The record is being set right now — name the margin over the mark it
+        # passed, so an in-progress record reads as more than just a big number.
+        prior = [i for i, p in enumerate(periods) if p < current_period]
+        if prior:
+            prev_i = max(prior, key=lambda i: values[i])
+            note += (f" — {rec_val - values[prev_i]:,.0f} {unit} over previous "
+                     f"record ({labels[prev_i]})")
+    elif current_period in periods:
+        cur_i = periods.index(current_period)
+        diff = values[cur_i] - rec_val
+        note += (f" — {labels[cur_i]} {progress_word} {abs(diff):,.0f} {unit} "
+                 f"{'above' if diff >= 0 else 'below'}")
+        if diff < 0 and pace_days_left and pace_days_left > 0:
+            note += f" (≈{-diff / pace_days_left:,.1f}/day to tie)"
+    return note
+
+
+def _subtitled(title, note):
+    """Plotly title text with a small gray subtitle line. A blank ``title``
+    (callers pass " " when a Streamlit header already names the chart)
+    yields just the subtitle."""
+    if not note:
+        return title
+    sub = f"<span style='font-size:12px;color:gray'>{note}</span>"
+    return sub if not (title or "").strip() else f"{title}<br>{sub}"
+
+
+def _days_left_in_year(year):
+    from datetime import date
+    today = date.today()
+    if today.year != year:
+        return None
+    return (date(year, 12, 31) - today).days + 1
+
+
+# ---------------------------------------------------------------------------
 # Chart factories
 # ---------------------------------------------------------------------------
 
 def make_year_dist_chart(yearly_df, dist_col, dist_label, current_year, height=None,
-                         color=None, color_light=None):
+                         color=None, color_light=None, record_note=True):
     """
     Bar chart of distance by year.
     Current year bar uses light tint (YTD); prior years use Strava orange by
     default — pass color/color_light to theme it for another sport.
-    Pass height (px) for a thin/compact variant.
+    Pass height (px) for a thin/compact variant. The title carries a record
+    subtitle (see _record_note) with the per-day pace needed to tie the
+    record year; pass record_note=False to omit it.
     """
     bar_color = color or STRAVA_ORANGE
     bar_color_light = color_light or STRAVA_ORANGE_LIGHT
@@ -125,8 +194,12 @@ def make_year_dist_chart(yearly_df, dist_col, dist_label, current_year, height=N
             font=dict(size=10, color=STRAVA_ORANGE_LIGHT),
         )
 
+    note = _record_note(
+        yearly_df['year'].astype(int), yearly_df[dist_col], current_year, dist_col,
+        pace_days_left=_days_left_in_year(current_year),
+    ) if record_note else ""
     layout = _base_layout(
-        title=f"Annual Distance ({dist_label})",
+        title=_subtitled(f"Annual Distance ({dist_label})", note),
         xaxis_title="Year",
         yaxis_title=dist_label,
         showlegend=False,
@@ -381,26 +454,10 @@ def make_swim_year_chart(yearly_df, current_year, annual_goal=None, height=None)
             annotation_position='top right', annotation_font_size=11,
         )
 
-    record_row  = yearly_df.loc[yearly_df[y_col].idxmax()]
-    record_year = int(record_row['year'])
-    record_val  = record_row[y_col]
-    subtitle = f"Record: {record_year} · {record_val:,.0f} {y_col}"
-    cur_rows = yearly_df[yearly_df['year'] == current_year]
-    if record_year == current_year:
-        # The record is being set right now — name the margin over the mark it
-        # passed, so an in-progress record reads as more than just a big number.
-        prior = yearly_df[yearly_df['year'] < record_year]
-        if not prior.empty:
-            prev_row = prior.loc[prior[y_col].idxmax()]
-            subtitle += (f" ({record_val - prev_row[y_col]:,.0f} over previous "
-                         f"record in year {int(prev_row['year'])})")
-    elif not cur_rows.empty:
-        diff = cur_rows.iloc[0][y_col] - record_val
-        direction = "above" if diff >= 0 else "below"
-        subtitle += f" — {current_year} YTD {abs(diff):,.0f} {y_col} {direction}"
+    subtitle = _record_note(yearly_df['year'].astype(int), yearly_df[y_col], current_year, y_col)
 
     layout = _base_layout(
-        title=f"Annual Distance ({y_col})<br><span style='font-size:12px;color:gray'>{subtitle}</span>",
+        title=_subtitled(f"Annual Distance ({y_col})", subtitle),
         xaxis_title="Year",
         yaxis_title=y_col.capitalize(),
         showlegend=False,
@@ -479,8 +536,18 @@ def make_season_vert_chart(seasonal_df, current_season_key, goal_vert=None, heig
             annotation_font_size=11,
         )
 
+    # Snow's record note is season-keyed ("2025-2026 so far") and, since days
+    # on snow matter as much as raw vert, also names the most-days season.
+    note = _record_note(
+        seasonal_df['season_key'].astype(int), seasonal_df['vert_ft'], current_season_key, "ft",
+        labels=seasonal_df['season_label'], progress_word="so far",
+    )
+    if note and 'days' in seasonal_df.columns and seasonal_df['days'].max() > 0:
+        d_i = seasonal_df['days'].idxmax()
+        note += (f" · Most days: {seasonal_df.loc[d_i, 'season_label']} "
+                 f"({int(seasonal_df.loc[d_i, 'days'])})")
     layout = _base_layout(
-        title=title or "Season Vertical Feet",
+        title=_subtitled(title or "Season Vertical Feet", note),
         xaxis_title="Season",
         yaxis_title="Vertical Feet",
         showlegend=False,
@@ -524,12 +591,30 @@ def make_equity_annual_chart(equity_df, current_year, ref_label='Bike', height=N
             font=dict(size=9, color='#999999'),
         )
 
+    # Combined's record note also names the sport that carried the record
+    # year, since the whole point of this view is the cross-sport mix.
+    _labels = {col: label for col, _c, label in _SPORT_COLORS}
+
+    def _lead_sport(i):
+        row = equity_df.iloc[i]
+        shares = {c: row[c] for c in _labels if c in equity_df.columns}
+        if not shares or row['total'] <= 0:
+            return ""
+        lead = max(shares, key=shares.get)
+        return f"{_labels[lead]} {shares[lead] / row['total'] * 100:.0f}%"
+
+    note = _record_note(
+        equity_df['year'].astype(int), equity_df['total'], current_year, "mi",
+        pace_days_left=_days_left_in_year(current_year), record_detail=_lead_sport,
+    ) if not equity_df.empty else ""
     layout = _base_layout(
-        title=f"Annual Equity {ref_label} Miles",
-        xaxis_title="Year",
+        title=_subtitled(f"Annual Equity {ref_label} Miles", note),
+        # No "Year" axis title — the legend now sits where it would go, and
+        # the year tick labels are self-explanatory.
         yaxis_title=f"Equity {ref_label} Miles",
         barmode='stack',
-        legend=dict(orientation='h', yanchor='bottom', y=1.02, xanchor='right', x=1, traceorder='normal'),
+        # Legend sits below the plot so it can't collide with the subtitle.
+        legend=dict(orientation='h', yanchor='top', y=-0.3, xanchor='center', x=0.5, traceorder='normal'),
     )
     if height:
         layout['height'] = height
